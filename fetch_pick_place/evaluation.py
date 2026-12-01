@@ -25,6 +25,14 @@ class PPOEvaluator:
         self.run = run
 
     @torch.no_grad()
+    def grasp_action(self, observation):
+        state = self.run.config.state_encoder.encode_checked(observation)
+        normalized = self.run.normalizer.normalize(state)
+        return self.run.agent.deterministic_action(
+            torch.from_numpy(normalized)
+        ).numpy()
+
+    @torch.no_grad()
     def _run_episode(self, env, seed, replay_title=None):
         obs, _ = env.reset(seed=seed)
         sim = env.unwrapped

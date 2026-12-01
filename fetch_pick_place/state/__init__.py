@@ -1,7 +1,6 @@
 """State encoders for the PPO actor and critic."""
 
 from .base import StateEncoder
-from .fetch_goal import FetchGoalStateEncoder
-from .fetch_phase import FetchPhaseStateEncoder
+from .grasp import GraspStateEncoder
 
-__all__ = ["FetchGoalStateEncoder", "FetchPhaseStateEncoder", "StateEncoder"]
+__all__ = ["GraspStateEncoder", "StateEncoder"]

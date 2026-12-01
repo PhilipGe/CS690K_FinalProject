@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from numbers import Integral
 from typing import Tuple
 
-from .env import MAX_EPISODE_STEPS
+from .env import GRASP_STEPS
 from .reward import DenseReward, Reward
-from .state import FetchGoalStateEncoder, StateEncoder
+from .state import GraspStateEncoder, StateEncoder
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class PPOConfig:
     total_timesteps: int = 1_200_000
     num_envs: int = 8
     rollout_steps: int = 256
-    episode_steps: int = MAX_EPISODE_STEPS
+    episode_steps: int = GRASP_STEPS
     minibatch_size: int = 256
     update_epochs: int = 10
     learning_rate: float = 3e-4
@@ -27,14 +27,13 @@ class PPOConfig:
     value_coef: float = 0.5
     max_grad_norm: float = 0.5
     target_kl: float = 0.03
-    reach_shaping: float = 2.0
     local_rollout_threads: int = 0  # 0 uses available CPUs, capped at num_envs.
     local_learner_threads: int = 0  # 0 uses available CPUs.
     policy_hidden_sizes: Tuple[int, ...] = (64, 64)
     critic_hidden_sizes: Tuple[int, ...] = (64, 64)
     initial_policy_log_std: float = -0.5
     reward: Reward = field(default_factory=DenseReward)
-    state_encoder: StateEncoder = field(default_factory=FetchGoalStateEncoder)
+    state_encoder: StateEncoder = field(default_factory=GraspStateEncoder)
 
     def __post_init__(self):
         if not isinstance(self.reward, Reward):

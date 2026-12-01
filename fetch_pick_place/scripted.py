@@ -1,32 +1,10 @@
-# The MIT License
-#
-# Copyright (c) 2022 Farama Foundation
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-#
-# The above copyright notice and this permission notice shall be included in
-# all copies or substantial portions of the Software.
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-# THE SOFTWARE.
-
-"""Hand-written Fetch baseline and episode recording."""
+"""Scripted pick-and-place phases with an optional learned grasp phase."""
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from .env import DEFAULT_SEED, MAX_EPISODE_STEPS, make_env
+from .env import DEFAULT_SEED, MAX_EPISODE_STEPS, GRASP_STEPS, LIFT_HEIGHT, make_env
 from .replay import EpisodeRecording, capture_state
 
 
@@ -34,13 +12,16 @@ class PickAndPlaceController:
     GRIPPER_OPEN = 1.0
     GRIPPER_CLOSED = -1.0
 
-    def __init__(self, gain=10.0, hover_height=0.08, lift_height=0.05,
-                 pos_tol=0.01, grasp_steps=8):
+    def __init__(
+        self, gain=10.0, hover_height=0.25, lift_height=LIFT_HEIGHT,
+        pos_tol=0.01, grasp_steps=GRASP_STEPS, grasp_policy=None,
+    ):
         self.gain = gain
         self.hover_height = hover_height
         self.lift_height = lift_height
         self.pos_tol = pos_tol
         self.grasp_steps = grasp_steps
+        self.grasp_policy = grasp_policy
         self.reset()
 
     def reset(self):
@@ -53,10 +34,14 @@ class PickAndPlaceController:
         return np.append(delta, gripper_cmd).astype(np.float32)
 
     def __call__(self, obs):
-        o = obs["observation"]
-        grip_pos = o[0:3]
-        object_pos = o[3:6]
+        features = obs["observation"]
+        grip_pos = features[:3]
+        object_pos = obs["achieved_goal"]
         goal = obs["desired_goal"]
+
+        if self.phase in ("LIFT", "TRANSPORT", "HOLD") and np.linalg.norm(features[6:9]) > 0.12:
+            self.reset()
+            return self(obs)
 
         if self.phase == "APPROACH":
             target = object_pos + np.array([0.0, 0.0, self.hover_height])
@@ -65,17 +50,22 @@ class PickAndPlaceController:
             return self._move_toward(grip_pos, target, self.GRIPPER_OPEN)
 
         if self.phase == "DESCEND":
-            target = object_pos.copy()
-            if np.linalg.norm(target - grip_pos) < self.pos_tol:
+            if np.linalg.norm(object_pos - grip_pos) < self.pos_tol:
                 self.phase = "GRASP"
-            return self._move_toward(grip_pos, target, self.GRIPPER_OPEN)
+            return self._move_toward(grip_pos, object_pos, self.GRIPPER_OPEN)
 
         if self.phase == "GRASP":
             self.grasp_counter += 1
+            if self.grasp_policy is not None:
+                action = np.asarray(self.grasp_policy(obs), dtype=np.float32)
+                if action.shape != (4,):
+                    raise ValueError(f"Grasp policy must return an action of shape (4,), got {action.shape}")
+            else:
+                action = np.array([0.0, 0.0, 0.0, self.GRIPPER_CLOSED], dtype=np.float32)
             if self.grasp_counter >= self.grasp_steps:
                 self.phase = "LIFT"
                 self.lift_target = grip_pos + np.array([0.0, 0.0, self.lift_height])
-            return np.array([0.0, 0.0, 0.0, self.GRIPPER_CLOSED], dtype=np.float32)
+            return action
 
         if self.phase == "LIFT":
             if np.linalg.norm(self.lift_target - grip_pos) < self.pos_tol:
@@ -83,13 +73,11 @@ class PickAndPlaceController:
             return self._move_toward(grip_pos, self.lift_target, self.GRIPPER_CLOSED)
 
         if self.phase == "TRANSPORT":
-            # Drive the *object* (not the gripper) to the goal.
             target = grip_pos + (goal - object_pos)
-            if np.linalg.norm(goal - object_pos) < self.pos_tol:
+            if np.linalg.norm(goal - object_pos) < 0.05:
                 self.phase = "HOLD"
             return self._move_toward(grip_pos, target, self.GRIPPER_CLOSED)
 
-        # HOLD
         target = grip_pos + (goal - object_pos)
         return self._move_toward(grip_pos, target, self.GRIPPER_CLOSED)
 
@@ -98,38 +86,66 @@ class PickAndPlaceController:
 class ScriptedEpisode:
     recording: EpisodeRecording
     initial_gripper: np.ndarray
-    initial_cube: np.ndarray
-    goal: np.ndarray
+    object_positions: np.ndarray
+    target_positions: np.ndarray
+    object_order: np.ndarray
+    target_for_object: np.ndarray
+    object_indices: list
     rewards: list
     distances: list
     successes: list
 
 
-def run_scripted_episode(seed=DEFAULT_SEED, episode_steps=MAX_EPISODE_STEPS):
+def run_scripted_episode(
+    seed=DEFAULT_SEED,
+    episode_steps=MAX_EPISODE_STEPS,
+    *,
+    grasp_policy=None,
+    grasp_steps=GRASP_STEPS,
+):
     env = make_env(episode_steps)
     try:
         sim = env.unwrapped
         obs, _ = env.reset(seed=seed)
         initial_gripper = obs["observation"][:3].copy()
-        initial_cube = obs["achieved_goal"].copy()
-        goal = obs["desired_goal"].copy()
-        controller = PickAndPlaceController()
+        object_positions = sim.object_positions.copy()
+        target_positions = sim.target_positions.copy()
+        object_order = sim.object_order.copy()
+        target_for_object = sim.target_for_object.copy()
+        controller = PickAndPlaceController(
+            grasp_policy=grasp_policy, grasp_steps=grasp_steps
+        )
         states = [capture_state(sim)]
-        phases, rewards, distances, successes = [], [], [], []
+        phases, object_indices, rewards, distances, successes = [], [], [], [], []
 
         finished = False
         while not finished:
             phases.append(controller.phase)
+            object_indices.append(sim.active_object_index)
             obs, reward, terminated, truncated, info = env.step(controller(obs))
             rewards.append(reward)
-            distances.append(np.linalg.norm(obs["achieved_goal"] - goal))
+            distances.append(info["distance_m"])
             successes.append(bool(info["is_success"]))
             states.append(capture_state(sim))
+            if info["object_completed"] and not terminated:
+                controller.reset()
             finished = terminated or truncated
 
         recording = EpisodeRecording(
-            sim.model, np.stack(states), sim.dt, "Scripted controller", phase_names=phases
+            sim.model, np.stack(states), sim.dt, "Six-object pick and place",
+            phase_names=phases,
         )
-        return ScriptedEpisode(recording, initial_gripper, initial_cube, goal, rewards, distances, successes)
+        return ScriptedEpisode(
+            recording,
+            initial_gripper,
+            object_positions,
+            target_positions,
+            object_order,
+            target_for_object,
+            object_indices,
+            rewards,
+            distances,
+            successes,
+        )
     finally:
         env.close()

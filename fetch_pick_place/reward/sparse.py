@@ -14,5 +14,7 @@ class SparseReward(Reward):
     distance_threshold: float = DEFAULT_DISTANCE_THRESHOLD
 
     def compute_reward(self, achieved_goal, desired_goal, info):
+        if "grasp_success" in info:
+            return np.float32(not info["grasp_success"]) * -1.0
         distance = goal_distance(achieved_goal, desired_goal)
         return -(distance > self.distance_threshold).astype(np.float32)
