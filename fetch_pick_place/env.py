@@ -24,6 +24,10 @@ OBJECT_BODY_NAMES = tuple(f"object_{name}" for name in OBJECT_NAMES)
 OBJECT_SITE_NAMES = tuple(f"object{index}" for index in range(NUM_OBJECTS))
 OBJECT_JOINT_NAMES = tuple(f"{name}:joint" for name in OBJECT_BODY_NAMES)
 TARGET_SITE_NAMES = tuple(f"target{index}" for index in range(NUM_OBJECTS))
+TARGET_MARKER_SITE_NAMES = tuple(
+    (f"target{index}_x0", f"target{index}_x1")
+    for index in range(NUM_OBJECTS)
+)
 
 
 class FetchPickAndPlaceEnv(gym.Env):
@@ -63,6 +67,10 @@ class FetchPickAndPlaceEnv(gym.Env):
             self.model.geom(f"{name}_geom").id for name in OBJECT_BODY_NAMES
         ]
         self._target_site_ids = [self.model.site(name).id for name in TARGET_SITE_NAMES]
+        self._target_marker_site_ids = [
+            [self.model.site(name).id for name in names]
+            for names in TARGET_MARKER_SITE_NAMES
+        ]
 
         # Observations use joint order (right, left); controls use actuator order.
         fingers = [self.model.joint(f"robot0:{side}_gripper_finger_joint")
@@ -164,6 +172,24 @@ class FetchPickAndPlaceEnv(gym.Env):
         self.object_order = self.np_random.permutation(NUM_OBJECTS)
         self.target_for_object = self.np_random.permutation(NUM_OBJECTS)
 
+    def _update_target_markers(self):
+        for object_index, target_index in enumerate(self.target_for_object):
+            geom_id = self._object_geom_ids[object_index]
+            material_id = self.model.geom_matid[geom_id]
+            color = (
+                self.model.mat_rgba[material_id]
+                if material_id >= 0
+                else self.model.geom_rgba[geom_id]
+            )
+            marker_position = self.target_positions[target_index].copy()
+            marker_position[2] -= 0.024
+            for marker_id in self._target_marker_site_ids[target_index]:
+                parent_id = self.model.site_bodyid[marker_id]
+                self.model.site_pos[marker_id] = (
+                    marker_position - self.model.body_pos[parent_id]
+                )
+                self.model.site_rgba[marker_id] = color
+
     def _set_active_object_collision(self):
         active = self.active_object_index
         for object_index, geom_id in enumerate(self._object_geom_ids):
@@ -189,6 +215,7 @@ class FetchPickAndPlaceEnv(gym.Env):
         for target_id, position in zip(self._target_site_ids, self.target_positions):
             parent_id = self.model.site_bodyid[target_id]
             self.model.site_pos[target_id] = position - self.model.body_pos[parent_id]
+        self._update_target_markers()
 
         self._sequence_position = 0
         self._active_success_steps = 0
