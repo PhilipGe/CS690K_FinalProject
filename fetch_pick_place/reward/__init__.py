@@ -1,11 +1,9 @@
 """Reward implementations for Fetch Pick and Place."""
 
-from .base import DEFAULT_DISTANCE_THRESHOLD, Reward, TransitionReward, goal_distance
+from .base import DEFAULT_DISTANCE_THRESHOLD, Reward, goal_distance
 from .dense import DenseReward
-from .phase_aware import PhaseAwareReward
 from .sparse import SparseReward
 
 __all__ = [
-    "DEFAULT_DISTANCE_THRESHOLD", "DenseReward", "PhaseAwareReward", "Reward",
-    "SparseReward", "TransitionReward", "goal_distance",
+    "DEFAULT_DISTANCE_THRESHOLD", "DenseReward", "Reward", "SparseReward", "goal_distance",
 ]

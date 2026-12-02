@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+import numpy as np
+
 from .base import Reward, goal_distance
 
 
@@ -10,4 +12,7 @@ class DenseReward(Reward):
     """Reward the negative Euclidean distance to the goal."""
 
     def compute_reward(self, achieved_goal, desired_goal, info):
-        return -goal_distance(achieved_goal, desired_goal)
+        reward = -goal_distance(achieved_goal, desired_goal)
+        if "grasp_success" in info:
+            reward = reward + np.asarray(info["grasp_success"], dtype=np.float32)
+        return reward

@@ -1,4 +1,4 @@
-"""Single-learner PPO training shared by the local and Ray backends."""
+"""Single-process PPO training for grasp-only rollouts."""
 
 from collections import deque
 from dataclasses import dataclass
@@ -112,15 +112,7 @@ class PPOTrainer:
             base_rewards = batch.reward
             terminated, episode_ended = batch.terminated, batch.ended
 
-            # Potential = negative distance between the gripper and the cube.
-            # Keep the configured environment reward separate for reporting.
-            old_potential = batch.reach_potential
-            next_potential = batch.final_reach_potential.copy()
-            next_potential[terminated] = 0.0
-            rewards = torch.from_numpy(
-                base_rewards + config.reach_shaping *
-                (config.gamma * next_potential - old_potential)
-            )
+            rewards = torch.from_numpy(base_rewards)
             bootstrap = torch.from_numpy(~terminated)
             trace = torch.from_numpy(~episode_ended)
             with torch.no_grad():

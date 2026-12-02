@@ -1,1 +1,1 @@
-"""Fetch simulation, PPO training, evaluation, and replay."""
+"""Six-shape Fetch pick-and-place simulation and grasp-policy experiments."""
