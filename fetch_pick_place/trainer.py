@@ -1,4 +1,4 @@
-"""Single-process PPO training for grasp-only rollouts."""
+"""Single-learner PPO training for local and Ray grasp rollouts."""
 
 from collections import deque
 from dataclasses import dataclass
