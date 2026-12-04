@@ -32,6 +32,9 @@ class PPOConfig:
     policy_hidden_sizes: Tuple[int, ...] = (64, 64)
     critic_hidden_sizes: Tuple[int, ...] = (64, 64)
     initial_policy_log_std: float = -0.5
+    # Snapshot the policy each time training passes a multiple of this many
+    # environment steps, and at the end. 0 disables checkpoints.
+    checkpoint_every_steps: int = 0
     reward: Reward = field(default_factory=DenseReward)
     state_encoder: StateEncoder = field(default_factory=GraspStateEncoder)
 
@@ -46,6 +49,8 @@ class PPOConfig:
         if min(self.num_envs, self.rollout_steps, self.episode_steps,
                self.update_epochs, self.minibatch_size) < 1:
             raise ValueError("Environment, rollout, and optimizer counts must be positive")
+        if self.checkpoint_every_steps < 0:
+            raise ValueError("checkpoint_every_steps must be nonnegative (0 disables checkpoints)")
         if min(self.local_rollout_threads, self.local_learner_threads) < 0:
             raise ValueError("Local thread counts must be nonnegative (0 means auto)")
         if any(width < 1 for sizes in (self.policy_hidden_sizes, self.critic_hidden_sizes)

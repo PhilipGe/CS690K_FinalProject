@@ -9,7 +9,6 @@ import mujoco
 import numpy as np
 
 from .reward import DEFAULT_DISTANCE_THRESHOLD, Reward, SparseReward, goal_distance
-from .state import GraspStateEncoder
 from .tactile import FINGER_FEEDBACK_SHAPES, finger_feedback
 
 ASSET = Path(__file__).resolve().parents[1] / "assets" / "fetch" / "pick_and_place.xml"
@@ -29,6 +28,10 @@ TARGET_MARKER_SITE_NAMES = tuple(
     (f"target{index}_x0", f"target{index}_x1")
     for index in range(NUM_OBJECTS)
 )
+# Touch readings from earlier control steps, oldest first, each in this field order.
+TOUCH_HISTORY_STEPS = 3
+TOUCH_HISTORY_FIELDS = ("finger_normal_force", "finger_slip_speed", "finger_actuator_effort")
+TOUCH_HISTORY_WIDTH = sum(FINGER_FEEDBACK_SHAPES[key][0] for key in TOUCH_HISTORY_FIELDS)
 
 
 class FetchPickAndPlaceEnv(gym.Env):
@@ -47,7 +50,6 @@ class FetchPickAndPlaceEnv(gym.Env):
         if reward is not None and not isinstance(reward, Reward):
             raise TypeError("reward must be a Reward instance")
         self.reward = reward if reward is not None else SparseReward(self.distance_threshold)
-        self.state_encoder = GraspStateEncoder()
         self.advance_on_success = advance_on_success
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
@@ -58,6 +60,13 @@ class FetchPickAndPlaceEnv(gym.Env):
             "desired_goal": spaces.Box(-np.inf, np.inf, (3,), dtype=np.float64),
             "object_index": spaces.Discrete(NUM_OBJECTS),
             "target_index": spaces.Discrete(NUM_OBJECTS),
+            "gripper_rotation": spaces.Box(-1.0, 1.0, (3, 3), dtype=np.float64),
+            "object_rotation": spaces.Box(-1.0, 1.0, (3, 3), dtype=np.float64),
+            "object_size": spaces.Box(0.0, np.inf, (3,), dtype=np.float64),
+            "object_mass": spaces.Box(0.0, np.inf, (1,), dtype=np.float64),
+            "touch_history": spaces.Box(
+                -np.inf, np.inf, (TOUCH_HISTORY_STEPS, TOUCH_HISTORY_WIDTH), dtype=np.float64
+            ),
             **{key: spaces.Box(-np.inf, np.inf, shape, dtype=np.float64)
                for key, shape in FINGER_FEEDBACK_SHAPES.items()},
         })
@@ -92,6 +101,8 @@ class FetchPickAndPlaceEnv(gym.Env):
         self._done = False
         self._placed = np.zeros(NUM_OBJECTS, dtype=bool)
         self._frozen_object_qpos = [None] * NUM_OBJECTS
+        self._touch_history = np.zeros((TOUCH_HISTORY_STEPS, TOUCH_HISTORY_WIDTH))
+        self._current_touch = np.zeros(TOUCH_HISTORY_WIDTH)
         self.object_order = np.arange(NUM_OBJECTS)
         self.target_for_object = np.arange(NUM_OBJECTS)
         self.object_positions = np.zeros((NUM_OBJECTS, 3))
@@ -234,6 +245,8 @@ class FetchPickAndPlaceEnv(gym.Env):
             self.data.joint(name).qpos.copy() for name in OBJECT_JOINT_NAMES
         ]
         self._set_active_object_collision()
+        self._touch_history[:] = 0.0
+        self._current_touch[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
         return self._get_obs(), {}
 
@@ -270,6 +283,7 @@ class FetchPickAndPlaceEnv(gym.Env):
         object_linear, object_angular = self._site_velocity(object_site)
 
         rotation = self.data.site_xmat[object_site].reshape(3, 3)
+        object_geom = self._object_geom_ids[object_index]
         cy = np.hypot(rotation[2, 2], rotation[1, 2])
         pitch = np.arctan2(rotation[0, 2], cy)
         if cy > 4 * np.finfo(np.float64).eps:
@@ -279,6 +293,8 @@ class FetchPickAndPlaceEnv(gym.Env):
             roll = 0.0
             yaw = -np.arctan2(-rotation[1, 0], rotation[1, 1])
 
+        feedback = finger_feedback(self.model, self.data, self._pad_indices, self._finger_actuators)
+        self._current_touch = np.concatenate([feedback[key] for key in TOUCH_HISTORY_FIELDS])
         return {
             "observation": np.concatenate([
                 grip, obj, obj - grip, self.data.qpos[self._finger_qpos],
@@ -289,7 +305,12 @@ class FetchPickAndPlaceEnv(gym.Env):
             "desired_goal": self.data.site_xpos[target_site].copy(),
             "object_index": np.int64(object_index),
             "target_index": np.int64(target_index),
-            **finger_feedback(self.model, self.data, self._pad_indices, self._finger_actuators),
+            "gripper_rotation": self.data.site_xmat[self._grip_site].reshape(3, 3).copy(),
+            "object_rotation": rotation.copy(),
+            "object_size": self.model.geom_size[object_geom].copy(),
+            "object_mass": np.array([self.model.body_mass[self._object_body_ids[object_index]]]),
+            "touch_history": self._touch_history.copy(),
+            **feedback,
         }
 
     def compute_reward(self, obs, info):
@@ -308,6 +329,9 @@ class FetchPickAndPlaceEnv(gym.Env):
                 self.data.joint(joint_name).qpos[:] = self._frozen_object_qpos[object_index]
                 self.data.joint(joint_name).qvel[:] = 0.0
 
+        # The reading from the previous observation becomes the newest history row.
+        self._touch_history = np.roll(self._touch_history, -1, axis=0)
+        self._touch_history[-1] = self._current_touch
         self._set_action(np.clip(action, self.action_space.low, self.action_space.high))
         mujoco.mj_step(self.model, self.data, nstep=self.n_substeps)
         for object_index, joint_name in enumerate(OBJECT_JOINT_NAMES):
@@ -336,7 +360,7 @@ class FetchPickAndPlaceEnv(gym.Env):
             "is_success": is_success,
             "object_completed": object_completed,
         }
-        reward = self.compute_reward(self.state_encoder.encode_checked(obs), info)
+        reward = self.compute_reward(obs, info)
         terminated = False
         if object_completed:
             self._placed[active_object] = True
@@ -365,6 +389,6 @@ def make_ppo_env(config):
     from .grasp import GraspTrainingEnv
 
     return gym.wrappers.TimeLimit(
-        GraspTrainingEnv(reward=config.reward, state_encoder=config.state_encoder),
+        GraspTrainingEnv(reward=config.reward),
         max_episode_steps=config.episode_steps,
     )

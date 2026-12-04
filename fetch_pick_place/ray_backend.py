@@ -70,10 +70,35 @@ def ray_cpu_layout(nodes, num_workers):
     return learner, nodes, worker_node_ids
 
 
-def train_ray_learner(config, worker_node_ids, policy_factory=None, critic_factory=None):
+class CheckpointInbox:
+    """Zero-CPU relay that holds checkpoint payloads until the notebook drains them."""
+
+    def __init__(self):
+        self._items = []
+
+    def put(self, payload):
+        self._items.append(payload)
+
+    def drain(self):
+        items, self._items = self._items, []
+        return items
+
+
+def train_ray_learner(
+    config, worker_node_ids, policy_factory=None, critic_factory=None, checkpoint_inbox=None,
+):
+    import ray
+
     from .trainer import PPOTrainer
 
-    trainer = PPOTrainer(config, policy_factory=policy_factory, critic_factory=critic_factory)
+    sink = None
+    if checkpoint_inbox is not None:
+        def sink(payload):
+            ray.get(checkpoint_inbox.put.remote(payload))
+
+    trainer = PPOTrainer(
+        config, policy_factory=policy_factory, critic_factory=critic_factory, checkpoint_sink=sink,
+    )
     run = trainer.fit(RayRolloutBackend(config, worker_node_ids))
     agent, normalizer = run.agent, run.normalizer
     dimensions = (agent.obs_dim, agent.action_dim)
@@ -81,8 +106,12 @@ def train_ray_learner(config, worker_node_ids, policy_factory=None, critic_facto
     return dimensions, agent.state_dict(), stats, run.logs
 
 
-def train_on_ray(config, address, *, policy_factory=None, critic_factory=None):
-    """Train on Ray and reconstruct the usual TrainingRun in the notebook."""
+def train_on_ray(config, address, *, policy_factory=None, critic_factory=None, checkpoint_dir=None):
+    """Train on Ray and reconstruct the usual TrainingRun in the notebook.
+
+    With checkpoint_dir, checkpoints made by the remote learner are relayed back
+    and written on this machine while training runs.
+    """
     try:
         import ray
     except ModuleNotFoundError as exc:
@@ -101,6 +130,7 @@ def train_on_ray(config, address, *, policy_factory=None, critic_factory=None):
         "excludes": [
             "/.venv*/", "/venv/", "/.git", "**/__pycache__/",
             "**/.ipynb_checkpoints/", "*.ipynb", "*.mp4", "*.pt",
+            "/runs/", "*.ckpt", "*.ckpt.partial",
         ],
     }
     job = None
@@ -113,12 +143,30 @@ def train_on_ray(config, address, *, policy_factory=None, critic_factory=None):
             if count:
                 print(f"Rollout workers on {node['NodeManagerAddress']}: {count}")
 
+        inbox = sink = None
+        if checkpoint_dir is not None:
+            from .checkpoints import DirectoryCheckpointSink
+
+            sink = DirectoryCheckpointSink(checkpoint_dir, config)
+            inbox = ray.remote(num_cpus=0)(CheckpointInbox).options(
+                scheduling_strategy=NodeAffinitySchedulingStrategy(
+                    node_id=learner["NodeID"], soft=True
+                ),
+            ).remote()
+
         ray_learner = ray.remote(num_cpus=1, num_gpus=0, max_retries=0)(train_ray_learner)
         job = ray_learner.options(
             scheduling_strategy=NodeAffinitySchedulingStrategy(
                 node_id=learner["NodeID"], soft=False
             ),
-        ).remote(config, worker_node_ids, policy_factory, critic_factory)
+        ).remote(config, worker_node_ids, policy_factory, critic_factory, inbox)
+        while True:
+            finished, _ = ray.wait([job], timeout=5.0)
+            if inbox is not None:
+                for payload in ray.get(inbox.drain.remote()):
+                    sink(payload)
+            if finished:
+                break
         dimensions, weights, stats, logs = ray.get(job)
 
         from .policy import RunningMeanStd

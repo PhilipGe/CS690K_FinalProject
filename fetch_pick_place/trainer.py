@@ -9,6 +9,7 @@ import torch
 from torch import nn
 
 from .actions import PACKED_ACTION_DIM
+from .checkpoints import checkpoint_payload
 from .config import PPOConfig
 from .critic import MLPCritic
 from .policy import GraspPolicy, PPOActorCritic, RunningMeanStd
@@ -35,10 +36,13 @@ class TrainingRun:
 class PPOTrainer:
     """Collect synchronous rollout batches and apply the PPO updates."""
 
-    def __init__(self, config, *, policy_factory=None, critic_factory=None):
+    def __init__(self, config, *, policy_factory=None, critic_factory=None, checkpoint_sink=None):
+        """checkpoint_sink, if given, receives checkpoint payloads (see checkpoints.py)
+        every config.checkpoint_every_steps environment steps and after the last update."""
         self.config = config
         self.policy_factory = policy_factory
         self.critic_factory = critic_factory
+        self.checkpoint_sink = checkpoint_sink
 
     def build_agent(self, obs_dim, action_dim):
         """Build from config, or call factories with (obs_dim, action_dim) and (obs_dim,)."""
@@ -170,6 +174,13 @@ class PPOTrainer:
                 "steps_per_second": batch_size / (rollout_seconds + update_seconds),
             }
             logs.append(row)
+            every = config.checkpoint_every_steps
+            if self.checkpoint_sink is not None and every and (
+                row["steps"] // every > (row["steps"] - batch_size) // every or update == num_updates
+            ):
+                self.checkpoint_sink(checkpoint_payload(
+                    agent, normalizer, update=update, steps=row["steps"], logs=logs,
+                ))
             if update == 1 or update % 10 == 0 or update == num_updates:
                 print(
                     f"Steps {row['steps']:>8,} | episode return {row['return']:7.2f} | "
