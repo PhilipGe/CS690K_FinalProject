@@ -31,6 +31,7 @@ from gymnasium import spaces
 import mujoco
 import numpy as np
 
+from . import FETCH_OBSERVATION_SIZE
 from .reward import DEFAULT_DISTANCE_THRESHOLD, Reward, SparseReward, TransitionReward, goal_distance
 
 ASSET = Path(__file__).resolve().parents[1] / "assets" / "fetch" / "pick_and_place.xml"
@@ -53,7 +54,8 @@ class FetchPickAndPlaceEnv(gym.Env):
         self.data = mujoco.MjData(self.model)
         self.action_space = spaces.Box(-1.0, 1.0, (4,), dtype=np.float32)
         self.observation_space = spaces.Dict({
-            "observation": spaces.Box(-np.inf, np.inf, (25,), dtype=np.float64),
+            "observation": spaces.Box(-np.inf, np.inf, (FETCH_OBSERVATION_SIZE,), dtype=np.float64),
+            "finger_contact_forces": spaces.Box(0.0, np.inf, (2,), dtype=np.float64),
             "achieved_goal": spaces.Box(-np.inf, np.inf, (3,), dtype=np.float64),
             "desired_goal": spaces.Box(-np.inf, np.inf, (3,), dtype=np.float64),
         })
@@ -70,6 +72,8 @@ class FetchPickAndPlaceEnv(gym.Env):
                    for side in ("r", "l")]
         self._finger_qpos = [joint.qposadr.item() for joint in fingers]
         self._finger_qvel = [joint.dofadr.item() for joint in fingers]
+        self._finger_body_indices = {joint.bodyid.item(): i for i, joint in enumerate(fingers)}
+        self._cube_body = self.model.site_bodyid[self._object_site]
         self._actuator_qpos = self.model.jnt_qposadr[self.model.actuator_trnid[:, 0]]
 
         self._setup_simulation()
@@ -149,6 +153,50 @@ class FetchPickAndPlaceEnv(gym.Env):
     def cube_relative_to_gripper(self):
         return self.data.site_xpos[self._object_site] - self.data.site_xpos[self._grip_site]
 
+    def _finger_cube_contacts(self, cube, rotation):
+        """Summarize right and left contacts in N, m/s, and cube-frame geometry."""
+        forces = np.zeros(2)
+        slip_speeds = np.zeros(2)
+        positions = np.zeros((2, 3))
+        normals = np.zeros((2, 3))
+        wrench = np.empty(6)
+        jac_linear = np.empty((3, self.model.nv))
+        geom_bodies = self.model.geom_bodyid
+        for i, contact in enumerate(self.data.contact):
+            if contact.efc_address < 0 or np.any(contact.geom < 0):
+                continue
+            body1, body2 = geom_bodies[contact.geom]
+            # Orient the normal consistently from the cube toward the finger.
+            cube_is_first = body1 == self._cube_body
+            finger_body = body2 if cube_is_first else body1
+            other_body = body1 if cube_is_first else body2
+            finger = self._finger_body_indices.get(finger_body)
+            if other_body != self._cube_body or finger is None:
+                continue
+
+            mujoco.mj_contactForce(self.model, self.data, i, wrench)
+            normal_force = wrench[0]
+            if normal_force <= 0:
+                continue
+            frame = contact.frame.reshape(3, 3)
+            normal = frame[0] if cube_is_first else -frame[0]
+            forces[finger] += normal_force
+            positions[finger] += normal_force * (rotation.T @ (contact.pos - cube))
+            normals[finger] += normal_force * (rotation.T @ normal)
+
+            # The velocity at the common contact point includes body rotation.
+            mujoco.mj_jac(self.model, self.data, jac_linear, None, contact.pos, finger_body)
+            finger_velocity = jac_linear @ self.data.qvel
+            mujoco.mj_jac(self.model, self.data, jac_linear, None, contact.pos, self._cube_body)
+            relative_velocity = finger_velocity - jac_linear @ self.data.qvel
+            slip = np.linalg.norm(frame[1:] @ relative_velocity)
+            slip_speeds[finger] = max(slip_speeds[finger], slip)
+
+        loaded = forces > 0
+        positions[loaded] /= forces[loaded, None]
+        normals[loaded] /= forces[loaded, None]
+        return forces, slip_speeds, positions, normals
+
     def _get_obs(self):
         grip = self.data.site_xpos[self._grip_site]
         cube = self.data.site_xpos[self._object_site]
@@ -166,12 +214,18 @@ class FetchPickAndPlaceEnv(gym.Env):
             roll = 0.0
             yaw = -np.arctan2(-rotation[1, 0], rotation[1, 1])
 
+        forces, slip_speeds, positions, normals = self._finger_cube_contacts(cube, rotation)
+        # Finger feature groups use right then left. Positions are in meters,
+        # normals are dimensionless, and the slide joints' effort is in newtons.
         return {
             "observation": np.concatenate([
                 grip, cube, cube - grip, self.data.qpos[self._finger_qpos],
                 [roll, pitch, yaw], cube_linear - grip_linear, cube_angular,
                 grip_linear, self.data.qvel[self._finger_qvel] * self.dt,
+                forces, slip_speeds, positions.ravel(), normals.ravel(),
+                self.data.qfrc_actuator[self._finger_qvel],
             ]),
+            "finger_contact_forces": forces,
             "achieved_goal": cube.copy(),
             "desired_goal": self.goal.copy(),
         }
