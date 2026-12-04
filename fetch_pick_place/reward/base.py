@@ -12,9 +12,14 @@ def goal_distance(achieved_goal, desired_goal):
 
 
 class Reward(ABC):
-    """Compute a reward for one achieved and desired goal pair or a batch."""
+    """Score an encoded post-action observation, or a batch along its leading axes."""
 
     @abstractmethod
-    def compute_reward(self, achieved_goal, desired_goal, info):
-        """Return the reward using the supplied goals and optional step information."""
+    def compute_reward(self, obs, info):
+        """Use raw policy features (before normalization) and transition metadata.
+
+        info includes achieved_goal, desired_goal and distance_m for the scored
+        transition. Grasp training also supplies lift_requested, grasp_success,
+        and the gripper height at handoff (grasp_start_gripper_z).
+        """
         raise NotImplementedError

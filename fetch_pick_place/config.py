@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from numbers import Integral
 from typing import Tuple
 
-from .env import GRASP_STEPS
+from .env import MAX_EPISODE_STEPS
 from .reward import DenseReward, Reward
 from .state import GraspStateEncoder, StateEncoder
 
@@ -17,7 +17,7 @@ class PPOConfig:
     total_timesteps: int = 1_200_000
     num_envs: int = 8
     rollout_steps: int = 256
-    episode_steps: int = GRASP_STEPS
+    episode_steps: int = MAX_EPISODE_STEPS  # Truncate a stalled episode without requesting LIFT.
     minibatch_size: int = 256
     update_epochs: int = 10
     learning_rate: float = 3e-4

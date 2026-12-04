@@ -6,6 +6,7 @@ from typing import Optional
 import numpy as np
 import torch
 
+from .actions import unpack_grasp_action
 from .env import make_ppo_env
 from .replay import EpisodeRecording, capture_state
 
@@ -28,9 +29,10 @@ class PPOEvaluator:
     def grasp_action(self, observation):
         state = self.run.config.state_encoder.encode_checked(observation)
         normalized = self.run.normalizer.normalize(state)
-        return self.run.agent.deterministic_action(
+        packed = self.run.agent.deterministic_action(
             torch.from_numpy(normalized)
         ).numpy()
+        return unpack_grasp_action(packed)
 
     @torch.no_grad()
     def _run_episode(self, env, seed, replay_title=None):
@@ -41,9 +43,7 @@ class PPOEvaluator:
         ever_succeeded = False
         finished = False
         while not finished:
-            state = self.run.config.state_encoder.encode_checked(obs)
-            features = self.run.normalizer.normalize(state)
-            action = self.run.agent.deterministic_action(torch.from_numpy(features)).numpy()
+            action = self.grasp_action(obs)
             obs, reward, terminated, truncated, info = env.step(action)
             episode_return += reward
             ever_succeeded |= bool(info["is_success"])

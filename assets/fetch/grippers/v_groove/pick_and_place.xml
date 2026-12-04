@@ -1,0 +1,4 @@
+<mujoco model="Fetch pick and place - v_groove">
+  <!-- The entrypoint directory supplies finger_pair.xml for the shared robot. -->
+  <include file="../../pick_and_place.xml"/>
+</mujoco>

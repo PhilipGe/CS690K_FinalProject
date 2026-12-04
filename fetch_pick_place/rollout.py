@@ -5,6 +5,7 @@ from typing import List, Tuple
 
 import numpy as np
 
+from .actions import PACKED_ACTION_DIM, unpack_grasp_action
 from .env import make_ppo_env
 
 
@@ -60,12 +61,11 @@ class RolloutWorker:
     def collect(self, policy):
         obs_shape = (self.steps, *self.current_obs.shape)
         scalar_shape = (self.steps, 1)
-        action_dim = self.env.action_space.shape[0]
         batch = RolloutBatch(
             obs=np.empty(obs_shape, dtype=np.float32),
             raw_obs=np.empty(obs_shape, dtype=np.float32),
             final_obs=np.empty(obs_shape, dtype=np.float32),
-            latent=np.empty((self.steps, 1, action_dim), dtype=np.float32),
+            latent=np.empty((self.steps, 1, PACKED_ACTION_DIM), dtype=np.float32),
             logp=np.empty(scalar_shape, dtype=np.float32),
             value=np.empty(scalar_shape, dtype=np.float32),
             reward=np.empty(scalar_shape, dtype=np.float32),
@@ -76,11 +76,10 @@ class RolloutWorker:
         for t in range(self.steps):
             batch.raw_obs[t] = self.current_obs
             batch.obs[t] = policy.normalize(self.current_obs)
-            noise = self.rng.standard_normal((1, action_dim), dtype=np.float32)
             actions, batch.latent[t], batch.logp[t], batch.value[t] = policy.action_and_value(
-                batch.obs[t], noise
+                batch.obs[t], self.rng
             )
-            obs, reward, terminated, truncated, info = self.env.step(actions[0])
+            obs, reward, terminated, truncated, info = self.env.step(unpack_grasp_action(actions[0]))
             next_state = self.state_encoder.encode_checked(obs)
             batch.final_obs[t, 0] = next_state
             batch.reward[t, 0] = reward

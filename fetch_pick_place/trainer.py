@@ -8,10 +8,10 @@ import numpy as np
 import torch
 from torch import nn
 
+from .actions import PACKED_ACTION_DIM
 from .config import PPOConfig
 from .critic import MLPCritic
-from .env import make_ppo_env
-from .policy import PPOActorCritic, RunningMeanStd, TanhGaussianPolicy
+from .policy import GraspPolicy, PPOActorCritic, RunningMeanStd
 
 
 @dataclass
@@ -43,7 +43,7 @@ class PPOTrainer:
     def build_agent(self, obs_dim, action_dim):
         """Build from config, or call factories with (obs_dim, action_dim) and (obs_dim,)."""
         if self.policy_factory is None:
-            policy = TanhGaussianPolicy(
+            policy = GraspPolicy(
                 obs_dim, action_dim,
                 hidden_sizes=self.config.policy_hidden_sizes,
                 initial_log_std=self.config.initial_policy_log_std,
@@ -75,15 +75,9 @@ class PPOTrainer:
         torch.manual_seed(config.seed)
         rng = np.random.default_rng(config.seed)
 
-        probe = make_ppo_env(config)
-        try:
-            action_dim = probe.action_space.shape[0]
-        finally:
-            probe.close()
-
         obs_dim = config.state_encoder.expected_shape[0]
         normalizer = RunningMeanStd(obs_dim)
-        agent = self.build_agent(obs_dim, action_dim)
+        agent = self.build_agent(obs_dim, PACKED_ACTION_DIM)
         optimizer = torch.optim.Adam(agent.parameters(), lr=config.learning_rate, eps=1e-5)
         steps, count = config.rollout_steps, config.num_envs
         batch_size, num_updates = config.batch_size, config.num_updates

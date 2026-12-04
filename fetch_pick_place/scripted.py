@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .env import DEFAULT_SEED, MAX_EPISODE_STEPS, GRASP_STEPS, LIFT_HEIGHT, make_env
+from .actions import ADJUST, LIFT
+from .env import DEFAULT_SEED, MAX_EPISODE_STEPS, LIFT_HEIGHT, make_env
 from .replay import EpisodeRecording, capture_state
 
 
@@ -14,24 +15,27 @@ class PickAndPlaceController:
 
     def __init__(
         self, gain=10.0, hover_height=0.25, lift_height=LIFT_HEIGHT,
-        pos_tol=0.01, grasp_steps=GRASP_STEPS, grasp_policy=None,
+        pos_tol=0.01, grasp_policy=None,
     ):
         self.gain = gain
         self.hover_height = hover_height
         self.lift_height = lift_height
         self.pos_tol = pos_tol
-        self.grasp_steps = grasp_steps
         self.grasp_policy = grasp_policy
         self.reset()
 
     def reset(self):
         self.phase = "APPROACH"
-        self.grasp_counter = 0
         self.lift_target = None
 
     def _move_toward(self, grip_pos, target, gripper_cmd):
         delta = np.clip(self.gain * (target - grip_pos), -1.0, 1.0)
         return np.append(delta, gripper_cmd).astype(np.float32)
+
+    def begin_lift(self, grip_pos):
+        self.phase = "LIFT"
+        self.lift_target = grip_pos + np.array([0.0, 0.0, self.lift_height])
+        return self._move_toward(grip_pos, self.lift_target, self.GRIPPER_CLOSED)
 
     def __call__(self, obs):
         features = obs["observation"]
@@ -55,17 +59,17 @@ class PickAndPlaceController:
             return self._move_toward(grip_pos, object_pos, self.GRIPPER_OPEN)
 
         if self.phase == "GRASP":
-            self.grasp_counter += 1
             if self.grasp_policy is not None:
-                action = np.asarray(self.grasp_policy(obs), dtype=np.float32)
-                if action.shape != (4,):
-                    raise ValueError(f"Grasp policy must return an action of shape (4,), got {action.shape}")
-            else:
-                action = np.array([0.0, 0.0, 0.0, self.GRIPPER_CLOSED], dtype=np.float32)
-            if self.grasp_counter >= self.grasp_steps:
-                self.phase = "LIFT"
-                self.lift_target = grip_pos + np.array([0.0, 0.0, self.lift_height])
-            return action
+                mode, movement = self.grasp_policy(obs)
+                if mode == LIFT:
+                    return self.begin_lift(grip_pos)
+                if mode != ADJUST or np.shape(movement) != (4,):
+                    raise ValueError("Expected LIFT or ADJUST with four movement values")
+                return np.asarray(movement, dtype=np.float32)
+            # The scripted demonstration closes until both pads are loaded.
+            if np.all(obs["finger_normal_force"] > 0) or np.all(features[9:11] < 0.001):
+                return self.begin_lift(grip_pos)
+            return np.array([0.0, 0.0, 0.0, self.GRIPPER_CLOSED], dtype=np.float32)
 
         if self.phase == "LIFT":
             if np.linalg.norm(self.lift_target - grip_pos) < self.pos_tol:
@@ -101,7 +105,6 @@ def run_scripted_episode(
     episode_steps=MAX_EPISODE_STEPS,
     *,
     grasp_policy=None,
-    grasp_steps=GRASP_STEPS,
 ):
     env = make_env(episode_steps)
     try:
@@ -112,9 +115,7 @@ def run_scripted_episode(
         target_positions = sim.target_positions.copy()
         object_order = sim.object_order.copy()
         target_for_object = sim.target_for_object.copy()
-        controller = PickAndPlaceController(
-            grasp_policy=grasp_policy, grasp_steps=grasp_steps
-        )
+        controller = PickAndPlaceController(grasp_policy=grasp_policy)
         states = [capture_state(sim)]
         phases, object_indices, rewards, distances, successes = [], [], [], [], []
 

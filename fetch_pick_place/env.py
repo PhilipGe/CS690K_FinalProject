@@ -9,12 +9,13 @@ import mujoco
 import numpy as np
 
 from .reward import DEFAULT_DISTANCE_THRESHOLD, Reward, SparseReward, goal_distance
+from .state import GraspStateEncoder
+from .tactile import FINGER_FEEDBACK_SHAPES, finger_feedback
 
 ASSET = Path(__file__).resolve().parents[1] / "assets" / "fetch" / "pick_and_place.xml"
 DEFAULT_SEED = 0
 NUM_OBJECTS = 6
 MAX_EPISODE_STEPS = 600
-GRASP_STEPS = 8
 HOLD_STEPS = 3
 LIFT_HEIGHT = 0.12
 OBJECT_NAMES = (
@@ -46,6 +47,7 @@ class FetchPickAndPlaceEnv(gym.Env):
         if reward is not None and not isinstance(reward, Reward):
             raise TypeError("reward must be a Reward instance")
         self.reward = reward if reward is not None else SparseReward(self.distance_threshold)
+        self.state_encoder = GraspStateEncoder()
         self.advance_on_success = advance_on_success
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
@@ -56,6 +58,8 @@ class FetchPickAndPlaceEnv(gym.Env):
             "desired_goal": spaces.Box(-np.inf, np.inf, (3,), dtype=np.float64),
             "object_index": spaces.Discrete(NUM_OBJECTS),
             "target_index": spaces.Discrete(NUM_OBJECTS),
+            **{key: spaces.Box(-np.inf, np.inf, shape, dtype=np.float64)
+               for key, shape in FINGER_FEEDBACK_SHAPES.items()},
         })
 
         self._mocap_id = self.model.body("robot0:mocap").mocapid.item()
@@ -77,6 +81,11 @@ class FetchPickAndPlaceEnv(gym.Env):
                    for side in ("r", "l")]
         self._finger_qpos = [joint.qposadr.item() for joint in fingers]
         self._finger_qvel = [joint.dofadr.item() for joint in fingers]
+        self._pad_indices = {
+            self.model.geom(f"robot0:{side}_gripper_finger_link").id: index
+            for index, side in enumerate(("r", "l"))
+        }
+        self._finger_actuators = [self.model.actuator(joint.name).id for joint in fingers]
         self._actuator_qpos = self.model.jnt_qposadr[self.model.actuator_trnid[:, 0]]
         self._sequence_position = 0
         self._active_success_steps = 0
@@ -280,10 +289,11 @@ class FetchPickAndPlaceEnv(gym.Env):
             "desired_goal": self.data.site_xpos[target_site].copy(),
             "object_index": np.int64(object_index),
             "target_index": np.int64(target_index),
+            **finger_feedback(self.model, self.data, self._pad_indices, self._finger_actuators),
         }
 
-    def compute_reward(self, achieved_goal, desired_goal, info):
-        return self.reward.compute_reward(achieved_goal, desired_goal, info)
+    def compute_reward(self, obs, info):
+        return self.reward.compute_reward(obs, info)
 
     def step(self, action):
         if self._done:
@@ -292,7 +302,7 @@ class FetchPickAndPlaceEnv(gym.Env):
         if action.shape != self.action_space.shape:
             raise ValueError(f"Expected action shape (4,), got {action.shape}")
         active_object = self.active_object_index
-        obs_before = self._get_obs(active_object)
+        goal = self.data.site_xpos[self._target_site_ids[self.active_target_index]].copy()
         for object_index, joint_name in enumerate(OBJECT_JOINT_NAMES):
             if object_index != active_object:
                 self.data.joint(joint_name).qpos[:] = self._frozen_object_qpos[object_index]
@@ -306,8 +316,8 @@ class FetchPickAndPlaceEnv(gym.Env):
                 self.data.joint(joint_name).qvel[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
 
-        object_pos = self.data.site_xpos[self._object_site_ids[active_object]].copy()
-        goal = obs_before["desired_goal"]
+        obs = self._get_obs(active_object)
+        object_pos = obs["achieved_goal"]
         distance = float(goal_distance(object_pos, goal))
         is_success = distance < self.distance_threshold
         if is_success and self.advance_on_success:
@@ -321,10 +331,12 @@ class FetchPickAndPlaceEnv(gym.Env):
             "object_index": active_object,
             "target_index": int(self.target_for_object[active_object]),
             "distance_m": distance,
+            "achieved_goal": object_pos,
+            "desired_goal": goal,
             "is_success": is_success,
             "object_completed": object_completed,
         }
-        reward = self.compute_reward(object_pos, goal, info)
+        reward = self.compute_reward(self.state_encoder.encode_checked(obs), info)
         terminated = False
         if object_completed:
             self._placed[active_object] = True
@@ -338,7 +350,7 @@ class FetchPickAndPlaceEnv(gym.Env):
             if not self._done:
                 self._set_active_object_collision()
                 mujoco.mj_forward(self.model, self.data)
-        obs = self._get_obs() if not self._done else self._get_obs(active_object)
+                obs = self._get_obs()
         info["task_success"] = self._done
         return obs, reward, terminated, False, info
 
@@ -353,6 +365,6 @@ def make_ppo_env(config):
     from .grasp import GraspTrainingEnv
 
     return gym.wrappers.TimeLimit(
-        GraspTrainingEnv(reward=config.reward, grasp_steps=config.episode_steps),
+        GraspTrainingEnv(reward=config.reward, state_encoder=config.state_encoder),
         max_episode_steps=config.episode_steps,
     )

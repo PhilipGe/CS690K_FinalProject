@@ -63,7 +63,7 @@ class EpisodeRecording:
         return cls(model, states, dt, title="Recorded PPO episode", fields=fields)
 
 
-def show_inline(recording, show_animation=True):
+def show_inline(recording, show_animation=True, *, camera="external_camera_0"):
     import matplotlib.pyplot as plt
 
     num_frames = len(recording.states)
@@ -71,10 +71,13 @@ def show_inline(recording, show_animation=True):
     frame_indices = range(num_frames) if show_animation else indices
     data = mujoco.MjData(recording.model)
     frames = []
+    options = mujoco.MjvOption()
+    if camera == "gripper_follow":
+        options.geomgroup[2] = 0  # Hide the translucent mocap guide in the close-up.
     with mujoco.Renderer(recording.model, height=480, width=640) as renderer:
         for index in frame_indices:
             recording.restore_frame(data, index)
-            renderer.update_scene(data, camera="external_camera_0")
+            renderer.update_scene(data, camera=camera, scene_option=options)
             frames.append(renderer.render())
 
     key_frames = [frames[index] for index in indices] if show_animation else frames
@@ -86,7 +89,7 @@ def show_inline(recording, show_animation=True):
         if recording.phase_names is not None:
             phase = recording.phase_names[index - 1] if index else "START"
             caption += f" · {phase}"
-        ax.set_title(caption)
+        ax.set_title(f"{index * recording.dt:.2f} s · {caption}")
         ax.axis("off")
     fig.tight_layout()
     plt.show()
@@ -96,19 +99,22 @@ def show_inline(recording, show_animation=True):
         from matplotlib.animation import FuncAnimation
 
         fig, ax = plt.subplots(figsize=(6, 4.5))
-        ax.set_title(recording.title)
+        title = ax.set_title(recording.title)
         ax.axis("off")
         image = ax.imshow(frames[0])
 
         def update(index):
             image.set_data(frames[index])
-            return (image,)
+            title.set_text(f"{recording.title} · {index * recording.dt:.2f} s")
+            return image, title
 
         animation = FuncAnimation(
             fig, update, frames=len(frames), interval=recording.dt * 1000, blit=True
         )
         plt.close(fig)
-        display(HTML(animation.to_jshtml()))
+        # Keep every recorded step available on the notebook's scrubber.
+        with plt.rc_context({"animation.frame_format": "jpeg", "animation.embed_limit": float("inf")}):
+            display(HTML(animation.to_jshtml()))
 
 
 def open_in_mjpython(recording, speed=1.0):

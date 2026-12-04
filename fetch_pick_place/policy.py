@@ -11,7 +11,7 @@ from torch.nn import functional as F
 
 from .critic import Critic, MLPCritic
 from .networks import build_mlp, export_numpy_mlp
-from .numpy_policy import NumpyGaussianPolicy, NumpyPolicy, normalize_policy_observation
+from .numpy_policy import NumpyGaussianPolicy, NumpyGraspPolicy, NumpyPolicy, normalize_policy_observation
 
 
 class RunningMeanStd:
@@ -38,7 +38,7 @@ class RunningMeanStd:
 
 
 class Policy(nn.Module, ABC):
-    """A continuous-action policy with learner and rollout inference."""
+    """A policy with learner and rollout inference."""
 
     def forward(self, obs):
         return self.deterministic_action(obs)
@@ -55,7 +55,7 @@ class Policy(nn.Module, ABC):
 
     @abstractmethod
     def numpy_snapshot(self):
-        """Return a Torch-free callable taking observations and standard-normal noise."""
+        """Export a Torch-free sampler for rollouts."""
         raise NotImplementedError
 
 
@@ -86,6 +86,40 @@ class TanhGaussianPolicy(Policy):
         return NumpyGaussianPolicy(export_numpy_mlp(self.mean), log_std)
 
 
+class GraspPolicy(Policy):
+    """Bernoulli LIFT decision and a conditional four-dimensional ADJUST policy."""
+
+    def __init__(self, obs_dim, action_dim, hidden_sizes=(64, 64), initial_log_std=-0.5):
+        super().__init__()
+        self.movement = TanhGaussianPolicy(obs_dim, action_dim - 1, hidden_sizes, initial_log_std)
+        self.lift_logits = build_mlp(obs_dim, 1, output_gain=0.1, hidden_sizes=hidden_sizes)
+
+    def action_and_log_prob(self, obs, latent_action=None):
+        logits = self.lift_logits(obs)
+        if latent_action is None:
+            gate = torch.bernoulli(logits.sigmoid()).detach()
+            move_latent = None
+        else:
+            gate = latent_action[..., -1:]
+            move_latent = latent_action[..., :-1]
+        move, move_latent, move_logp = self.movement.action_and_log_prob(obs, move_latent)
+        lift = gate.bool()
+        mode_logp = F.logsigmoid(torch.where(lift, logits, -logits)).squeeze(-1)
+        logp = mode_logp + torch.where(lift.squeeze(-1), 0.0, move_logp)
+        action = torch.cat((torch.where(lift, 0.0, move), gate), dim=-1)
+        latent = torch.cat((torch.where(lift, 0.0, move_latent), gate), dim=-1)
+        return action, latent, logp
+
+    def deterministic_action(self, obs):
+        lift = self.lift_logits(obs) >= 0
+        move = self.movement.deterministic_action(obs)
+        return torch.cat((torch.where(lift, 0.0, move), lift.to(move.dtype)), dim=-1)
+
+    def numpy_snapshot(self):
+        return NumpyGraspPolicy(self.movement.numpy_snapshot(),
+                                export_numpy_mlp(self.lift_logits, squeeze_output=True))
+
+
 class PPOActorCritic(nn.Module):
     """Compose a policy and a critic for the PPO learner."""
 
@@ -97,7 +131,7 @@ class PPOActorCritic(nn.Module):
             raise TypeError("critic must implement Critic")
         self.obs_dim = obs_dim
         self.action_dim = action_dim
-        self.policy = policy if policy is not None else TanhGaussianPolicy(obs_dim, action_dim)
+        self.policy = policy if policy is not None else GraspPolicy(obs_dim, action_dim)
         self.critic = critic if critic is not None else MLPCritic(obs_dim)
 
     def value(self, obs):
