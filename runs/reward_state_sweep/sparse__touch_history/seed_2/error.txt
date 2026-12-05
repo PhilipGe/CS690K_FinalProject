@@ -1,0 +1,50 @@
+Traceback (most recent call last):
+  File "/home/gessen/cs690kjupyterserver/CS690K_FinalProject/fetch_pick_place/experiment.py", line 214, in run_sweep
+    _run_one(
+    ~~~~~~~~^
+        directory, variant, seed, base_config, backend, ray_address,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        eval_episodes, eval_first_seed, full_task_episodes,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/gessen/cs690kjupyterserver/CS690K_FinalProject/fetch_pick_place/experiment.py", line 253, in _run_one
+    run = train(config, backend=backend, ray_address=ray_address, checkpoint_dir=checkpoint_dir)
+  File "/home/gessen/cs690kjupyterserver/CS690K_FinalProject/fetch_pick_place/training.py", line 27, in train
+    return train_on_ray(config, ray_address, checkpoint_dir=checkpoint_dir)
+  File "/home/gessen/cs690kjupyterserver/CS690K_FinalProject/fetch_pick_place/ray_backend.py", line 138, in train_on_ray
+    ray.init(address=address, runtime_env=runtime_env)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/_private/client_mode_hook.py", line 134, in wrapper
+    return func(*args, **kwargs)
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/_private/worker.py", line 1724, in init
+    ctx = builder.connect()
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/client_builder.py", line 179, in connect
+    client_info_dict = ray.util.client_connect.connect(
+        self.address,
+    ...<3 lines>...
+        metadata=self._metadata,
+    )
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/util/client_connect.py", line 60, in connect
+    conn = ray.connect(
+        conn_str,
+    ...<7 lines>...
+        ray_init_kwargs=ray_init_kwargs,
+    )
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/util/client/__init__.py", line 355, in connect
+    conn = self.get_context().connect(*args, **kw_args)
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/util/client/__init__.py", line 215, in connect
+    self.client_worker._server_init(job_config, ray_init_kwargs)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/util/client/worker.py", line 957, in _server_init
+    raise ConnectionAbortedError(
+        f"Initialization failure from server:\n{response.msg}"
+    )
+ConnectionAbortedError: Initialization failure from server:
+Traceback (most recent call last):
+  File "/home/gessen/gpu-server/lib/python3.13/site-packages/ray/util/client/server/proxier.py", line 772, in Datapath
+    raise RuntimeError(
+    ...<3 lines>...
+    )
+RuntimeError: Starting Ray client server failed. See ray_client_server_23086.err for detailed logs.
+

@@ -1,0 +1,139 @@
+{
+  "variants": [
+    {
+      "name": "sparse__blind",
+      "reward": "SparseReward(distance_threshold=0.05)",
+      "encoder": "BlindStateEncoder()"
+    },
+    {
+      "name": "sparse__raw_touch",
+      "reward": "SparseReward(distance_threshold=0.05)",
+      "encoder": "GraspStateEncoder()"
+    },
+    {
+      "name": "sparse__engineered_touch",
+      "reward": "SparseReward(distance_threshold=0.05)",
+      "encoder": "EngineeredTouchEncoder(slip_scale_mps=0.02, half_width_m=0.0135)"
+    },
+    {
+      "name": "sparse__vision",
+      "reward": "SparseReward(distance_threshold=0.05)",
+      "encoder": "VisionStateEncoder()"
+    },
+    {
+      "name": "sparse__touch_history",
+      "reward": "SparseReward(distance_threshold=0.05)",
+      "encoder": "TouchHistoryEncoder()"
+    },
+    {
+      "name": "tactile_lift__blind",
+      "reward": "TactileLiftReward(target_rise_m=0.12, tactile=TactileReward(full_load_n=20.0, half_credit_slip_mps=0.02))",
+      "encoder": "BlindStateEncoder()"
+    },
+    {
+      "name": "tactile_lift__raw_touch",
+      "reward": "TactileLiftReward(target_rise_m=0.12, tactile=TactileReward(full_load_n=20.0, half_credit_slip_mps=0.02))",
+      "encoder": "GraspStateEncoder()"
+    },
+    {
+      "name": "tactile_lift__engineered_touch",
+      "reward": "TactileLiftReward(target_rise_m=0.12, tactile=TactileReward(full_load_n=20.0, half_credit_slip_mps=0.02))",
+      "encoder": "EngineeredTouchEncoder(slip_scale_mps=0.02, half_width_m=0.0135)"
+    },
+    {
+      "name": "tactile_lift__vision",
+      "reward": "TactileLiftReward(target_rise_m=0.12, tactile=TactileReward(full_load_n=20.0, half_credit_slip_mps=0.02))",
+      "encoder": "VisionStateEncoder()"
+    },
+    {
+      "name": "tactile_lift__touch_history",
+      "reward": "TactileLiftReward(target_rise_m=0.12, tactile=TactileReward(full_load_n=20.0, half_credit_slip_mps=0.02))",
+      "encoder": "TouchHistoryEncoder()"
+    },
+    {
+      "name": "grasp_geometry__blind",
+      "reward": "GraspGeometryReward(centring_scale_m=0.02, min_contact_n=0.5, shaping_weight=0.05, step_cost=0.002)",
+      "encoder": "BlindStateEncoder()"
+    },
+    {
+      "name": "grasp_geometry__raw_touch",
+      "reward": "GraspGeometryReward(centring_scale_m=0.02, min_contact_n=0.5, shaping_weight=0.05, step_cost=0.002)",
+      "encoder": "GraspStateEncoder()"
+    },
+    {
+      "name": "grasp_geometry__engineered_touch",
+      "reward": "GraspGeometryReward(centring_scale_m=0.02, min_contact_n=0.5, shaping_weight=0.05, step_cost=0.002)",
+      "encoder": "EngineeredTouchEncoder(slip_scale_mps=0.02, half_width_m=0.0135)"
+    },
+    {
+      "name": "grasp_geometry__vision",
+      "reward": "GraspGeometryReward(centring_scale_m=0.02, min_contact_n=0.5, shaping_weight=0.05, step_cost=0.002)",
+      "encoder": "VisionStateEncoder()"
+    },
+    {
+      "name": "grasp_geometry__touch_history",
+      "reward": "GraspGeometryReward(centring_scale_m=0.02, min_contact_n=0.5, shaping_weight=0.05, step_cost=0.002)",
+      "encoder": "TouchHistoryEncoder()"
+    },
+    {
+      "name": "lift_stability__blind",
+      "reward": "LiftStabilityReward(drift_scale_m=0.01, tilt_scale_rad=0.2617993877991494, step_cost=0.005)",
+      "encoder": "BlindStateEncoder()"
+    },
+    {
+      "name": "lift_stability__raw_touch",
+      "reward": "LiftStabilityReward(drift_scale_m=0.01, tilt_scale_rad=0.2617993877991494, step_cost=0.005)",
+      "encoder": "GraspStateEncoder()"
+    },
+    {
+      "name": "lift_stability__engineered_touch",
+      "reward": "LiftStabilityReward(drift_scale_m=0.01, tilt_scale_rad=0.2617993877991494, step_cost=0.005)",
+      "encoder": "EngineeredTouchEncoder(slip_scale_mps=0.02, half_width_m=0.0135)"
+    },
+    {
+      "name": "lift_stability__vision",
+      "reward": "LiftStabilityReward(drift_scale_m=0.01, tilt_scale_rad=0.2617993877991494, step_cost=0.005)",
+      "encoder": "VisionStateEncoder()"
+    },
+    {
+      "name": "lift_stability__touch_history",
+      "reward": "LiftStabilityReward(drift_scale_m=0.01, tilt_scale_rad=0.2617993877991494, step_cost=0.005)",
+      "encoder": "TouchHistoryEncoder()"
+    },
+    {
+      "name": "gentle__blind",
+      "reward": "GentleGraspReward(friction=1.0, safety_factor=1.5, step_cost=0.01, force_weight=0.01, lift_force_weight=0.1, disturbance_scale_m=0.01, disturbance_weight=0.05)",
+      "encoder": "BlindStateEncoder()"
+    },
+    {
+      "name": "gentle__raw_touch",
+      "reward": "GentleGraspReward(friction=1.0, safety_factor=1.5, step_cost=0.01, force_weight=0.01, lift_force_weight=0.1, disturbance_scale_m=0.01, disturbance_weight=0.05)",
+      "encoder": "GraspStateEncoder()"
+    },
+    {
+      "name": "gentle__engineered_touch",
+      "reward": "GentleGraspReward(friction=1.0, safety_factor=1.5, step_cost=0.01, force_weight=0.01, lift_force_weight=0.1, disturbance_scale_m=0.01, disturbance_weight=0.05)",
+      "encoder": "EngineeredTouchEncoder(slip_scale_mps=0.02, half_width_m=0.0135)"
+    },
+    {
+      "name": "gentle__vision",
+      "reward": "GentleGraspReward(friction=1.0, safety_factor=1.5, step_cost=0.01, force_weight=0.01, lift_force_weight=0.1, disturbance_scale_m=0.01, disturbance_weight=0.05)",
+      "encoder": "VisionStateEncoder()"
+    },
+    {
+      "name": "gentle__touch_history",
+      "reward": "GentleGraspReward(friction=1.0, safety_factor=1.5, step_cost=0.01, force_weight=0.01, lift_force_weight=0.1, disturbance_scale_m=0.01, disturbance_weight=0.05)",
+      "encoder": "TouchHistoryEncoder()"
+    }
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "backend": "ray",
+  "base_config": "PPOConfig(seed=0, total_timesteps=204000, num_envs=35, rollout_steps=64, episode_steps=600, minibatch_size=1024, update_epochs=10, learning_rate=0.0003, gamma=0.99, gae_lambda=0.95, clip_coef=0.2, value_coef=0.5, max_grad_norm=0.5, target_kl=0.03, local_rollout_threads=0, local_learner_threads=0, policy_hidden_sizes=(64, 64), critic_hidden_sizes=(64, 64), initial_policy_log_std=-0.5, checkpoint_every_steps=20000, reward=DenseReward(), state_encoder=GraspStateEncoder())",
+  "eval_episodes": 50,
+  "eval_first_seed": 10000,
+  "full_task_episodes": 5
+}
