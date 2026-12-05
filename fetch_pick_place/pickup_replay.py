@@ -98,15 +98,34 @@ def _physics_frames(episode, model, ticks):
             previous = tick
 
 
-def show_pickup_clips(episode, times, *, before=0.4, after=0.4, speed=0.25, fps=60,
-                      camera="gripper_follow"):
-    """Show each selected GRASP attempt with scalar or per-object padding in seconds."""
+def _object_windows(episode, start_phase, before, after, objects=None):
+    """One window per object in pick order, from its first `start_phase` step to its last step."""
+    recording = episode.recording
+    duration = (len(recording.states) - 1) * recording.dt
+    indices = np.asarray(episode.object_indices)
+    phases = np.asarray(recording.phase_names)
+    windows = []
+    for obj in episode.object_order:
+        if objects is not None and OBJECT_NAMES[obj] not in objects:
+            continue
+        steps = np.flatnonzero(indices == obj)
+        if steps.size == 0:
+            print(f"{OBJECT_NAMES[obj]}: never became the active object.")
+            continue
+        starts = steps[phases[steps] == start_phase]
+        first = starts[0] if starts.size else steps[0]
+        # A step's motion ends at the next recorded state.
+        cycle_start, cycle_end = first * recording.dt, (steps[-1] + 1) * recording.dt
+        label = f"{OBJECT_NAMES[obj]} · {start_phase} to end of cycle {cycle_start:.2f}–{cycle_end:.2f} s"
+        windows.append((label, max(0, cycle_start - before), min(duration, cycle_end + after)))
+    return windows
+
+
+def _render_clips(episode, windows, *, speed, fps, camera):
+    """Render (label, start, end) windows at physics-step resolution and show them inline."""
     import imageio_ffmpeg
     from IPython.display import Video, display
 
-    windows = _pickup_windows(episode, times, before, after)
-    if not windows:
-        return
     model = copy(episode.recording.model)
     dt = model.opt.timestep
     if not np.isfinite([fps, speed]).all() or min(fps, speed) <= 0 or fps / speed > 1 / dt:
@@ -119,13 +138,13 @@ def show_pickup_clips(episode, times, *, before=0.4, after=0.4, speed=0.25, fps=
         options.geomgroup[2] = 0
 
     with TemporaryDirectory() as directory, mujoco.Renderer(model, height, width) as renderer:
-        for index, (name, grasp_start, grasp_end, start, end) in enumerate(windows):
+        for index, (label, start, end) in enumerate(windows):
             count = int(np.floor((end - start) * fps / speed + 1e-9)) + 1
             ticks = np.rint((start + np.arange(count) * speed / fps) / dt).astype(int)
             end_tick = round(end / dt)
             if ticks[-1] < end_tick:
                 ticks = np.append(ticks, end_tick)
-            path = Path(directory) / f"pickup-{index}.mp4"
+            path = Path(directory) / f"clip-{index}.mp4"
             writer = imageio_ffmpeg.write_frames(str(path), (width, height), fps=fps,
                                                  codec="libx264", quality=8)
             writer.send(None)
@@ -135,6 +154,33 @@ def show_pickup_clips(episode, times, *, before=0.4, after=0.4, speed=0.25, fps=
                     writer.send(renderer.render())
             finally:
                 writer.close()
-            print(f"{name} · GRASP {grasp_start:.2f}–{grasp_end:.2f} s · "
-                  f"clip {start:.2f}–{end:.2f} s · {speed:g}× speed")
+            print(f"{label} · clip {start:.2f}–{end:.2f} s · {speed:g}× speed")
             display(Video(data=path.read_bytes(), embed=True, mimetype="video/mp4", width=900))
+
+
+def show_pickup_clips(episode, times, *, before=0.4, after=0.4, speed=0.25, fps=60,
+                      camera="gripper_follow"):
+    """Show each selected GRASP attempt with scalar or per-object padding in seconds."""
+    windows = [
+        (f"{name} · GRASP {grasp_start:.2f}–{grasp_end:.2f} s", start, end)
+        for name, grasp_start, grasp_end, start, end in _pickup_windows(episode, times, before, after)
+    ]
+    if windows:
+        _render_clips(episode, windows, speed=speed, fps=fps, camera=camera)
+
+
+def show_object_clips(episode, *, start_phase="DESCEND", before=0.0, after=0.0, speed=0.25, fps=60,
+                      camera="gripper_follow", objects=None):
+    """Show each object's pick-up and put-down at physics-step resolution, in pick order.
+
+    A clip runs from the object's first `start_phase` step (DESCEND by default) through
+    its last step as the active object, when it is placed or the episode ends, padded
+    by `before` and `after` seconds. `objects` limits the clips to those object names.
+    """
+    if objects is not None:
+        unknown = set(objects) - set(OBJECT_NAMES)
+        if unknown:
+            raise ValueError(f"Unknown objects {sorted(unknown)}; choose from {list(OBJECT_NAMES)}")
+    windows = _object_windows(episode, start_phase, before, after, objects)
+    if windows:
+        _render_clips(episode, windows, speed=speed, fps=fps, camera=camera)
