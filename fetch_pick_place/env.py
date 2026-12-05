@@ -66,6 +66,10 @@ class FetchPickAndPlaceEnv(gym.Env):
         self._object_geom_ids = [
             self.model.geom(f"{name}_geom").id for name in OBJECT_BODY_NAMES
         ]
+        self._finger_geom_ids = {
+            "left": self.model.geom("robot0:l_gripper_finger_link").id,
+            "right": self.model.geom("robot0:r_gripper_finger_link").id,
+        }
         self._target_site_ids = [self.model.site(name).id for name in TARGET_SITE_NAMES]
         self._target_marker_site_ids = [
             [self.model.site(name).id for name in names]
@@ -112,6 +116,36 @@ class FetchPickAndPlaceEnv(gym.Env):
 
     def object_position(self, object_index):
         return self.data.site_xpos[self._object_site_ids[object_index]].copy()
+
+    def grasp_contact_forces(self, object_index=None):
+        if object_index is None:
+            object_index = self.active_object_index
+        object_geom_id = self._object_geom_ids[object_index]
+        forces = {
+            "left_finger_force": 0.0,
+            "right_finger_force": 0.0,
+            "left_finger_contact": False,
+            "right_finger_contact": False,
+        }
+        force = np.zeros(6, dtype=np.float64)
+        for contact_index in range(self.data.ncon):
+            contact = self.data.contact[contact_index]
+            if object_geom_id not in (contact.geom1, contact.geom2):
+                continue
+            other_geom_id = (
+                contact.geom2 if contact.geom1 == object_geom_id else contact.geom1
+            )
+            for side, finger_geom_id in self._finger_geom_ids.items():
+                if other_geom_id == finger_geom_id:
+                    forces[f"{side}_finger_contact"] = True
+                    mujoco.mj_contactForce(
+                        self.model, self.data, contact_index, force
+                    )
+                    forces[f"{side}_finger_force"] += max(0.0, float(force[0]))
+        forces["grasp_bilateral_contact"] = (
+            forces["left_finger_contact"] and forces["right_finger_contact"]
+        )
+        return forces
 
     def _setup_simulation(self):
         initial_qpos = {

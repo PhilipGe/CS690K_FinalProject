@@ -1,4 +1,11 @@
-"""The reward interface and shared goal geometry."""
+# ── Reward geometry ───────────────────────────────────────────────
+# Let a = achieved_goal and g = desired_goal.
+#
+#   d = ||a - g||_2 = sqrt(sum_i (a_i - g_i)^2)
+#
+# This Euclidean distance is the shared signal used by dense rewards,
+# sparse thresholds, and grasp-reward fallbacks.
+# ─────────────────────────────────────────────────────────────────
 
 from abc import ABC, abstractmethod
 
@@ -12,9 +19,6 @@ def goal_distance(achieved_goal, desired_goal):
 
 
 class Reward(ABC):
-    """Compute a reward for one achieved and desired goal pair or a batch."""
-
     @abstractmethod
     def compute_reward(self, achieved_goal, desired_goal, info):
-        """Return the reward using the supplied goals and optional step information."""
         raise NotImplementedError

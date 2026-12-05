@@ -34,12 +34,25 @@ class GraspTrainingEnv(gym.Env):
         self._steps = 0
         self._done = False
         self._grasp_goal = None
+        self._initial_object_height = None
 
     def _format_observation(self, observation):
         result = dict(observation)
         if self._grasp_goal is not None:
             result["desired_goal"] = self._grasp_goal.copy()
         return result
+
+    def _grasp_metrics(self):
+        object_pos = self.sim.object_position(self._object_index)
+        gripper_pos = self.data.site_xpos[self.sim._grip_site]
+        metrics = self.sim.grasp_contact_forces(self._object_index)
+        metrics["gripper_object_distance"] = float(
+            np.linalg.norm(object_pos - gripper_pos)
+        )
+        metrics["object_lift_m"] = max(
+            0.0, float(object_pos[2] - self._initial_object_height)
+        )
+        return metrics
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -57,6 +70,7 @@ class GraspTrainingEnv(gym.Env):
         self._steps = 0
         self._done = False
         self._grasp_goal = obs["achieved_goal"] + np.array([0.0, 0.0, LIFT_HEIGHT])
+        self._initial_object_height = float(obs["achieved_goal"][2])
         self._object_index = self.sim.active_object_index
         return self._format_observation(obs), {"object_index": self._object_index}
 
@@ -65,14 +79,32 @@ class GraspTrainingEnv(gym.Env):
             raise RuntimeError("The grasp attempt is complete; call reset() before stepping again.")
         obs, _, _, _, info = self.sim.step(action)
         self._steps += 1
+        grasp_metrics = self._grasp_metrics()
+        info.update(grasp_metrics)
         grasp_success = False
         if self._steps >= self.grasp_steps:
+            lift_contact_samples = []
             for _ in range(int(np.ceil(LIFT_HEIGHT / 0.05))):
                 obs, _, _, _, info = self.sim.step(
                     np.array([0.0, 0.0, 1.0, -1.0], dtype=np.float32)
                 )
+                lift_metrics = self._grasp_metrics()
+                lift_contact_samples.append(
+                    lift_metrics["grasp_bilateral_contact"]
+                )
+                info.update(lift_metrics)
             object_pos = self.sim.object_position(self._object_index)
             gripper_pos = self.data.site_xpos[self.sim._grip_site]
+            grasp_metrics = dict(grasp_metrics)
+            info.update({
+                "grasp_left_finger_force": grasp_metrics["left_finger_force"],
+                "grasp_right_finger_force": grasp_metrics["right_finger_force"],
+                "grasp_left_finger_contact": grasp_metrics["left_finger_contact"],
+                "grasp_right_finger_contact": grasp_metrics["right_finger_contact"],
+                "grasp_bilateral_contact": grasp_metrics["grasp_bilateral_contact"],
+                "lift_contact_ratio": float(np.mean(lift_contact_samples)),
+                "lift_contact_samples": len(lift_contact_samples),
+            })
             grasp_success = bool(
                 object_pos[2] >= self.sim.table_object_height + LIFT_HEIGHT * 0.5
                 and np.linalg.norm(object_pos - gripper_pos) < 0.08
@@ -84,6 +116,7 @@ class GraspTrainingEnv(gym.Env):
         info.update({
             "object_index": self._object_index,
             "grasp_success": grasp_success,
+            "grasp_done": self._done,
             "is_success": grasp_success,
             "task_success": grasp_success,
         })
